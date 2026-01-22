@@ -1,0 +1,20 @@
+{
+  "name": "this-moment-monorepo",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "mobile": "npm run start -w this-moment",
+    "mobile:android": "npm run android -w this-moment",
+    "mobile:ios": "npm run ios -w this-moment",
+    "backend": "npm run start -w backend",
+    "backend:dev": "npm run start:dev -w backend",
+    "ai-agent": "npm run dev -w ai-agent"
+  },
+  "devDependencies": {
+    "@react-native-community/cli": "^20.1.0",
+    "concurrently": "^8.2.0"
+  },
+  "dependencies": {
+    "dayjs": "^1.11.19"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "@this-moment/ai-agent",
+  "version": "0.0.1",
+  "type": "module",
+  "module": "./dist/index.js",
+  "main": "./dist/index.cjs",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "private": true,
+  "scripts": {
+    "dev": "tsup src/index.ts --watch",
+    "debug": "tsx src/debug.ts",
+    "build": "tsup src/index.ts --format cjs,esm --dts"
+  },
+  "dependencies": {
+    "@langchain/community": "^1.0.5",
+    "@langchain/core": "1.1.0",
+    "@langchain/deepseek": "^1.0.1",
+    "dotenv": "^16.4.5",
+    "langchain": "^1.2.11",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.7",
+    "tsup": "^8.5.1",
+    "tsx": "^4.7.2",
+    "typescript": "^5.4.5"
+  }
+}
