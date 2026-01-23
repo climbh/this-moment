@@ -291,9 +291,17 @@ export const ThemeFeedScreen = () => {
       },
     );
 
+    const deleteSubscription = DeviceEventEmitter.addListener(
+      'postDeleted',
+      (postId: string) => {
+        setPosts(prev => prev.filter(item => item.id !== postId));
+      },
+    );
+
     return () => {
       subscription.remove();
       updateSubscription.remove();
+      deleteSubscription.remove();
     };
   }, []);
 

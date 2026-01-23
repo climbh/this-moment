@@ -3,9 +3,30 @@ import {
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePostDto } from './dto/create-post.dto';
 import { validateThemeContent } from '@this-moment/ai-agent';
+
+export interface CommentUser {
+  id: string;
+  username: string;
+  nickname: string | null;
+  avatarUrl: string | null;
+}
+
+export interface CommentNode {
+  id: string;
+  content: string;
+  createdAt: Date;
+  updatedAt: Date;
+  userId: string;
+  postId: string;
+  parentId: string | null;
+  user: CommentUser;
+  replies?: CommentNode[];
+  replyToUser?: CommentUser | null;
+}
 
 @Injectable()
 export class PostsService {
@@ -15,7 +36,7 @@ export class PostsService {
     const theme = await this.prisma.theme.findUnique({
       where: { id: createPostDto.themeId },
     });
-    const { isValid, message } = await validateThemeContent(
+    const { authenticity_score, message } = await validateThemeContent(
       {
         title: theme?.title || '',
         subtitle: theme?.subtitle || '',
@@ -23,15 +44,17 @@ export class PostsService {
       },
       createPostDto.content!,
     );
-    if (!isValid) {
+    if (authenticity_score < 40) {
       throw new ForbiddenException(message);
     }
-    const { themeId, content, type, location, images } = createPostDto;
+    const { themeId, content, type, location, images, isPublic } =
+      createPostDto;
     return this.prisma.post.create({
       data: {
-        content,
+        content: content!,
         type,
         location,
+        isPublic: isPublic ?? true,
         user: {
           connect: { id: userId },
         },
@@ -70,7 +93,7 @@ export class PostsService {
 
     const [items, total] = await Promise.all([
       this.prisma.post.findMany({
-        where: { themeId },
+        where: { themeId, isDeleted: false, isPublic: true },
         skip,
         take: limit,
         orderBy: { createdAt: 'desc' },
@@ -103,7 +126,9 @@ export class PostsService {
           }),
         },
       }),
-      this.prisma.post.count({ where: { themeId } }),
+      this.prisma.post.count({
+        where: { themeId, isDeleted: false, isPublic: true },
+      }),
     ]);
 
     // 处理 items，添加 isLiked 和 isSaved 字段
@@ -172,7 +197,10 @@ export class PostsService {
       },
     });
 
-    if (!post) return null;
+    if (!post || post.isDeleted) return null;
+    if (!post.isPublic && post.userId !== userId) {
+      return null;
+    }
 
     let isLiked = false;
     let isSaved = false;
@@ -304,12 +332,9 @@ export class PostsService {
   }
 
   async getComments(postId: string) {
-    return this.prisma.comment.findMany({
-      where: {
-        postId,
-        parentId: null, // 只获取顶级评论
-      },
-      orderBy: { createdAt: 'desc' },
+    // 1. 获取所有评论
+    const allComments = await this.prisma.comment.findMany({
+      where: { postId },
       include: {
         user: {
           select: {
@@ -319,21 +344,81 @@ export class PostsService {
             avatarUrl: true,
           },
         },
-        replies: {
-          orderBy: { createdAt: 'asc' },
-          include: {
-            user: {
-              select: {
-                id: true,
-                username: true,
-                nickname: true,
-                avatarUrl: true,
-              },
-            },
-          },
-        },
       },
+      orderBy: { createdAt: 'asc' },
     });
+
+    // 2. 构建 Map 和 树结构
+    const commentMap = new Map<string, CommentNode>();
+
+    const roots: CommentNode[] = [];
+
+    allComments.forEach((c) => {
+      // @ts-expect-error - Prisma result matches CommentNode shape but types are not exact match
+      commentMap.set(c.id, { ...c, replies: [] });
+    });
+
+    allComments.forEach((c) => {
+      const comment = commentMap.get(c.id);
+      if (comment && c.parentId) {
+        const parent = commentMap.get(c.parentId);
+        if (parent) {
+          parent.replies?.push(comment);
+        }
+      } else if (comment) {
+        roots.push(comment);
+      }
+    });
+
+    // 3. 展平回复并添加 replyToUser
+
+    const flattenReplies = (node: CommentNode, rootId: string) => {
+      let flattened: CommentNode[] = [];
+
+      if (node.replies && node.replies.length > 0) {
+        node.replies.forEach((child) => {
+          // 如果父节点不是根节点，则说明是回复了某人
+          if (node.id !== rootId) {
+            child.replyToUser = node.user;
+          } else {
+            child.replyToUser = null;
+          }
+
+          flattened.push(child);
+          flattened = flattened.concat(flattenReplies(child, rootId));
+        });
+      }
+      return flattened;
+    };
+
+    // 4. 处理每个根节点
+
+    const result = roots.map((root) => {
+      const flatReplies = flattenReplies(root, root.id);
+
+      // 按时间正序排序回复
+
+      flatReplies.sort(
+        (a, b) =>
+          new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+      );
+
+      // 清理 replies 中的 replies 属性，避免数据冗余
+      flatReplies.forEach((r) => delete r.replies);
+
+      return {
+        ...root,
+        replies: flatReplies,
+      };
+    });
+
+    // 顶级评论按时间倒序
+    result.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+
+    return result;
   }
 
   async getSavedPosts(
@@ -472,8 +557,7 @@ export class PostsService {
     month?: number,
   ) {
     const skip = (page - 1) * limit;
-
-    const where: any = { userId };
+    const where: Prisma.PostWhereInput = { userId, isDeleted: false };
 
     if (
       year !== undefined &&
@@ -483,7 +567,6 @@ export class PostsService {
     ) {
       const startDate = new Date(year, month - 1, 1);
       const endDate = new Date(year, month, 0, 23, 59, 59, 999);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
       where.createdAt = {
         gte: startDate,
         lte: endDate,
@@ -491,7 +574,6 @@ export class PostsService {
     } else if (year !== undefined && !isNaN(year)) {
       const startDate = new Date(year, 0, 1);
       const endDate = new Date(year, 12, 0, 23, 59, 59, 999);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
       where.createdAt = {
         gte: startDate,
         lte: endDate,
@@ -500,7 +582,6 @@ export class PostsService {
 
     const [items, total] = await Promise.all([
       this.prisma.post.findMany({
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         where,
         skip,
         take: limit,
@@ -538,7 +619,7 @@ export class PostsService {
           },
         },
       }),
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+
       this.prisma.post.count({ where }),
     ]);
 
@@ -569,6 +650,40 @@ export class PostsService {
         totalPages: Math.ceil(total / limit),
       },
     };
+  }
+
+  async deletePost(userId: string, postId: string, hard: boolean) {
+    const post = await this.prisma.post.findUnique({ where: { id: postId } });
+    if (!post) {
+      throw new NotFoundException('Post not found');
+    }
+    if (post.userId !== userId) {
+      throw new ForbiddenException('You can only delete your own posts');
+    }
+    if (hard) {
+      await this.prisma.post.delete({ where: { id: postId } });
+      return { success: true, hard: true };
+    }
+    await this.prisma.post.update({
+      where: { id: postId },
+      data: { isDeleted: true },
+    });
+    return { success: true, hard: false };
+  }
+
+  async updateVisibility(userId: string, postId: string, isPublic: boolean) {
+    const post = await this.prisma.post.findUnique({ where: { id: postId } });
+    if (!post) {
+      throw new NotFoundException('Post not found');
+    }
+    if (post.userId !== userId) {
+      throw new ForbiddenException('You can only update your own posts');
+    }
+    await this.prisma.post.update({
+      where: { id: postId },
+      data: { isPublic },
+    });
+    return { success: true, isPublic };
   }
 
   async deleteComment(userId: string, commentId: string) {

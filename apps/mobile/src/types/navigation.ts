@@ -10,7 +10,7 @@ export type RootStackParamList = {
   Register: undefined;
   Home: undefined;
   Main: NavigatorScreenParams<MainTabParamList>;
-  Create: { themeId: string; themeTitle?: string };
+  Create: { themeId: string; themeTitle?: string; fromHome?: boolean };
   PostDetail: { postId: string };
   SavedPosts: undefined;
   About: undefined;

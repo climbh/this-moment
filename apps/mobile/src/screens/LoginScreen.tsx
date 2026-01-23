@@ -1,20 +1,26 @@
-import React, { useState } from 'react';
-import { 
-  View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, Alert, ActivityIndicator 
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context'
-import { Eye, EyeOff } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RootStackParamList } from '../types/navigation';
-import { useAuth } from '../context/AuthContext';
+import { Eye, EyeOff } from 'lucide-react-native';
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView, Platform,
+  StyleSheet,
+  Text, TextInput, TouchableOpacity,
+  View
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { API_URL } from '../config/api';
+import { useAlert } from '../context/AlertContext';
+import { useAuth } from '../context/AuthContext';
+import { RootStackParamList } from '../types/navigation';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'Login'>;
 
 export const LoginScreen = () => {
   const navigation = useNavigation<NavigationProp>();
   const { login } = useAuth();
+  const { showAlert } = useAlert();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -22,7 +28,7 @@ export const LoginScreen = () => {
 
   const handleLogin = async () => {
     if (!username || !password) {
-      Alert.alert('提示', '请输入用户名和密码');
+      showAlert({ title: '提示', message: '请输入用户名和密码' });
       return;
     }
 
@@ -36,19 +42,19 @@ export const LoginScreen = () => {
         body: JSON.stringify({ username, password }),
       });
 
-      console.log('%c [  ]-41', 'font-size:13px; background:blue; color:#fff;', response)
       const data = await response.json();
 
       if (response.ok) {
         // 登录成功，更新 Context
         await login(data.access_token, data.user);
         // 不需要手动跳转，AppNavigator 会根据 userToken 自动切换
+        showAlert({ title: '登录成功', message: '欢迎回来！', buttons: [] });
       } else {
-        Alert.alert('登录失败', data.message || '请检查用户名和密码');
+        showAlert({ title: '登录失败', message: data.message || '请检查用户名和密码' });
       }
     } catch (error) {
       console.error('Login Error:', error);
-      Alert.alert('错误', '无法连接到服务器，请检查网络或稍后重试');
+      showAlert({ title: '错误', message: '无法连接到服务器，请检查网络或稍后重试' });
     } finally {
       setLoading(false);
     }

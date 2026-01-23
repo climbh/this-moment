@@ -1,18 +1,27 @@
 import React, { useState } from 'react';
-import { 
-  View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, Alert, ActivityIndicator 
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import { ArrowLeft, Eye, EyeOff } from 'lucide-react-native';
 import { API_URL } from '../config/api';
+import { useAlert } from '../context/AlertContext';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'Register'>;
 
 export const RegisterScreen = () => {
   const navigation = useNavigation<NavigationProp>();
+  const { showAlert } = useAlert();
   const [username, setUsername] = useState('');
   const [nickname, setNickname] = useState('');
   const [password, setPassword] = useState('');
@@ -23,11 +32,11 @@ export const RegisterScreen = () => {
 
   const handleRegister = async () => {
     if (!username || !password) {
-      Alert.alert('提示', '请输入用户名和密码');
+      showAlert({ title: '提示', message: '请输入用户名和密码' });
       return;
     }
     if (password !== confirmPassword) {
-      Alert.alert('提示', '两次输入的密码不一致');
+      showAlert({ title: '提示', message: '两次输入的密码不一致' });
       return;
     }
 
@@ -44,15 +53,22 @@ export const RegisterScreen = () => {
       const data = await response.json();
 
       if (response.ok) {
-        Alert.alert('成功', '注册成功，请登录', [
-          { text: '确定', onPress: () => navigation.navigate('Login') }
-        ]);
+        showAlert({ title: '成功', message: '注册成功，请登录' });
+        setTimeout(() => {
+          navigation.navigate('Login');
+        }, 500);
       } else {
-        Alert.alert('注册失败', data.message || '请检查输入信息');
+        showAlert({
+          title: '注册失败',
+          message: data.message || '请检查输入信息',
+        });
       }
     } catch (error) {
       console.error('Register Error:', error);
-      Alert.alert('错误', '无法连接到服务器，请检查网络或稍后重试');
+      showAlert({
+        title: '错误',
+        message: '无法连接到服务器，请检查网络或稍后重试',
+      });
     } finally {
       setLoading(false);
     }
@@ -60,12 +76,16 @@ export const RegisterScreen = () => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView 
+      <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.content}
       >
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()} disabled={loading}>
-           <ArrowLeft color="#333" size={24} />
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => navigation.goBack()}
+          disabled={loading}
+        >
+          <ArrowLeft color="#333" size={24} />
         </TouchableOpacity>
 
         <View style={styles.header}>
@@ -112,7 +132,7 @@ export const RegisterScreen = () => {
                 placeholderTextColor="#999"
                 editable={!loading}
               />
-              <TouchableOpacity 
+              <TouchableOpacity
                 onPress={() => setShowPassword(!showPassword)}
                 style={styles.eyeIcon}
                 disabled={loading}
@@ -126,7 +146,7 @@ export const RegisterScreen = () => {
             </View>
           </View>
 
-           <View style={styles.inputGroup}>
+          <View style={styles.inputGroup}>
             <Text style={styles.label}>确认密码</Text>
             <View style={styles.passwordContainer}>
               <TextInput
@@ -138,7 +158,7 @@ export const RegisterScreen = () => {
                 placeholderTextColor="#999"
                 editable={!loading}
               />
-              <TouchableOpacity 
+              <TouchableOpacity
                 onPress={() => setShowConfirmPassword(!showConfirmPassword)}
                 style={styles.eyeIcon}
                 disabled={loading}
@@ -152,8 +172,8 @@ export const RegisterScreen = () => {
             </View>
           </View>
 
-          <TouchableOpacity 
-            style={[styles.registerButton, loading && styles.disabledButton]} 
+          <TouchableOpacity
+            style={[styles.registerButton, loading && styles.disabledButton]}
             onPress={handleRegister}
             disabled={loading}
           >
@@ -164,9 +184,12 @@ export const RegisterScreen = () => {
             )}
           </TouchableOpacity>
 
-           <View style={styles.footer}>
+          <View style={styles.footer}>
             <Text style={styles.footerText}>已有账号？</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('Login')} disabled={loading}>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Login')}
+              disabled={loading}
+            >
               <Text style={styles.linkText}>去登录</Text>
             </TouchableOpacity>
           </View>

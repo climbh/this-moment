@@ -49,6 +49,8 @@ model Post {
   content   String?  @db.Text
   type      PostType
   location  String?  @db.VarChar(100)
+  isPublic  Boolean  @default(true) @map("is_public")
+  isDeleted Boolean  @default(false) @map("is_deleted")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
@@ -61,6 +63,8 @@ model Post {
 
   @@index([themeId])
   @@index([userId])
+  @@index([isDeleted])
+  @@index([isPublic])
   @@index([createdAt(sort: Desc)])
   @@map("posts")
 }

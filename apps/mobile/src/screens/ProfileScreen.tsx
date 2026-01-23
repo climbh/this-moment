@@ -1,25 +1,25 @@
 import { useFocusEffect, useIsFocused, useNavigation, useScrollToTop } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { BookOpen, Calendar, Clock, Filter, Heart, X } from 'lucide-react-native';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { BookOpen, Calendar, Clock, Filter, Heart, LogOut, PenTool } from 'lucide-react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Dimensions,
-  Modal,
   ScrollView,
   SectionList,
   StyleSheet,
   Text,
   TouchableOpacity,
-  TouchableWithoutFeedback,
-  View
+  View,
+  DeviceEventEmitter,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { API_URL } from '../config/api';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { useDoubleTap } from '../hooks/useDoubleTap';
+import { useAuthenticatedFetch } from '../hooks/useAuthenticatedFetch';
 import { RootStackParamList } from '../types/navigation';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { BottomSheet } from '../components/BottomSheet';
 
 const CONTAINER_PADDING = 20;
 
@@ -32,7 +32,9 @@ interface SectionData {
 
 export const ProfileScreen = () => {
   const navigation = useNavigation<NavigationProp>();
-  const { user, userToken } = useAuth();
+  const { user, userToken, logout } = useAuth();
+  const authFetch = useAuthenticatedFetch();
+  const { todayTheme } = useTheme();
   
   // Keep track of all fetched posts to perform grouping
   const [allPosts, setAllPosts] = useState<any[]>([]);
@@ -48,8 +50,14 @@ export const ProfileScreen = () => {
   const [tempYear, setTempYear] = useState<number | null>(null);
   const [tempMonth, setTempMonth] = useState<number | null>(null);
   const [availableDates, setAvailableDates] = useState<Record<number, number[]>>({});
+  const [isLogoutModalVisible, setIsLogoutModalVisible] = useState(false);
   
-  const slideAnim = useRef(new Animated.Value(Dimensions.get('window').height)).current;
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener('postDeleted', (postId: string) => {
+      setAllPosts(prev => prev.filter(p => p.id !== postId));
+    });
+    return () => subscription.remove();
+  }, []);
 
   const sectionListRef = useRef<SectionList<any, SectionData>>(null);
   const isFocused = useIsFocused();
@@ -59,24 +67,24 @@ export const ProfileScreen = () => {
     sectionListRef.current?.scrollToLocation({ sectionIndex: 0, itemIndex: 0, animated: true });
   });
 
+  const handleLogout = () => {
+    setIsLogoutModalVisible(true);
+  };
+
+  const confirmLogout = async () => {
+    setIsLogoutModalVisible(false);
+    await logout();
+  };
+
   const openFilterModal = () => {
     fetchAvailableDates();
     setTempYear(filterYear || currentYear);
     setTempMonth(filterMonth);
     setIsFilterModalVisible(true);
-    Animated.timing(slideAnim, {
-      toValue: 0,
-      duration: 300,
-      useNativeDriver: true,
-    }).start();
   };
 
   const closeFilterModal = () => {
-    Animated.timing(slideAnim, {
-      toValue: Dimensions.get('window').height,
-      duration: 250,
-      useNativeDriver: true,
-    }).start(() => setIsFilterModalVisible(false));
+    setIsFilterModalVisible(false);
   };
 
   const currentYear = new Date().getFullYear();
@@ -142,20 +150,19 @@ export const ProfileScreen = () => {
   const fetchAvailableDates = useCallback(async () => {
     if (!userToken) return;
     try {
-      const res = await fetch(`${API_URL}/posts/my/dates`, {
-        headers: { Authorization: `Bearer ${userToken}` }
-      });
+      const res = await authFetch('/posts/my/dates');
+      if (res.status === 401) return;
       const data = await res.json();
       setAvailableDates(data);
     } catch (e) {
       console.error(e);
     }
-  }, [userToken]);
+  }, [userToken, authFetch]);
 
   const fetchMyPosts = useCallback(async (pageToFetch: number) => {
     if (!userToken) return;
     try {
-      let url = `${API_URL}/posts/my?page=${pageToFetch}&limit=10`;
+      let url = `/posts/my?page=${pageToFetch}&limit=10`;
       if (filterYear) url += `&year=${filterYear}`;
       if (filterMonth) url += `&month=${filterMonth}`;
 
@@ -165,9 +172,8 @@ export const ProfileScreen = () => {
         setAllPosts([]);
       }
 
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${userToken}` }
-      });
+      const res = await authFetch(url);
+      if (res.status === 401) return;
       const data = await res.json();
       
       const newItems = data.items;
@@ -186,7 +192,7 @@ export const ProfileScreen = () => {
       setLoadingMore(false);
       setIsLoading(false);
     }
-  }, [userToken, filterYear, filterMonth]);
+  }, [userToken, filterYear, filterMonth, authFetch]);
 
   useFocusEffect(
     useCallback(() => {
@@ -224,6 +230,16 @@ export const ProfileScreen = () => {
       <TouchableOpacity 
         style={styles.compactCard} 
         activeOpacity={0.7}
+        onLongPress={async () => {
+          // 逻辑删除自己的文章
+          const res = await authFetch(`/posts/${item.id}?hard=false`, {
+            method: 'DELETE',
+          });
+          if (res.status === 401) return;
+          
+          // 从列表中移除
+          setAllPosts(prev => prev.filter(p => p.id !== item.id));
+        }}
         onPress={() => handlePostPress(item.id)}
       >
         <View style={styles.compactCardLeft}>
@@ -254,7 +270,7 @@ export const ProfileScreen = () => {
         </View>
       </TouchableOpacity>
     );
-  }, [handlePostPress]);
+  }, [handlePostPress, authFetch]);
 
   const renderFooter = () => {
     if (loadingMore) {
@@ -275,10 +291,37 @@ export const ProfileScreen = () => {
     return <View style={{ height: 40 }} />;
   };
 
+  const renderEmptyComponent = () => (
+    <View style={styles.emptyContainer}>
+      <View style={styles.emptyIconContainer}>
+        <PenTool color="#8FB4A0" size={48} />
+      </View>
+      <Text style={styles.emptyTitle}>暂无创作</Text>
+      <Text style={styles.emptySubtitle}>
+        {filterYear 
+          ? '该时间段下还没有记录这一刻' 
+          : '去记录当下的所见、所思、所感吧'}
+      </Text>
+      <TouchableOpacity 
+        style={styles.emptyButton}
+        onPress={() => navigation.navigate('Create' as any, {
+          themeId: todayTheme?.id,
+          themeTitle: todayTheme?.title
+        })}
+      >
+        <Text style={styles.emptyButtonText}>开始创作</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
+        <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
+             <LogOut color="#666" size={20} />
+        </TouchableOpacity>
+
         <TouchableOpacity style={styles.userInfo} activeOpacity={1} onPress={handleHeaderDoubleTap}>
            <Text style={styles.username}>{user?.nickname || user?.username || '未登录'}</Text>
            <View style={styles.divider} />
@@ -304,83 +347,74 @@ export const ProfileScreen = () => {
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.5}
         ListFooterComponent={renderFooter}
+        ListEmptyComponent={!isLoading ? renderEmptyComponent : null}
         showsVerticalScrollIndicator={false}
         stickySectionHeadersEnabled={true} 
       />
 
-      <Modal
+      <BottomSheet
         visible={isFilterModalVisible}
-        transparent
-        animationType="none"
-        onRequestClose={closeFilterModal}
+        onClose={closeFilterModal}
+        title="筛选日期"
       >
-        <TouchableWithoutFeedback onPress={closeFilterModal}>
-          <View style={styles.modalOverlay}>
-              <TouchableWithoutFeedback>
-                <Animated.View style={[
-                  styles.modalContent,
-                  { transform: [{ translateY: slideAnim }] }
-                ]}>
-                    <View style={styles.modalHeader}>
-                        <Text style={styles.modalTitle}>筛选日期</Text>
-                        <TouchableOpacity onPress={closeFilterModal}>
-                            <X color="#999" size={24} />
-                        </TouchableOpacity>
-                    </View>
-                    
-                    <ScrollView style={styles.modalBody}>
-                        <Text style={styles.filterLabel}>年份</Text>
-                        <View style={styles.filterGrid}>
-                            {years.map(y => (
-                                <TouchableOpacity 
-                                    key={y} 
-                                    style={[styles.filterChip, tempYear === y && styles.filterChipActive]}
-                                    onPress={() => setTempYear(y)}
-                                >
-                                    <Text style={[styles.filterChipText, tempYear === y && styles.filterChipTextActive]}>{y}年</Text>
-                                </TouchableOpacity>
-                            ))}
-                        </View>
+        <ScrollView style={styles.modalBody}>
+            <Text style={styles.filterLabel}>年份</Text>
+            <View style={styles.filterGrid}>
+                {years.map(y => (
+                    <TouchableOpacity 
+                        key={y} 
+                        style={[styles.filterChip, tempYear === y && styles.filterChipActive]}
+                        onPress={() => setTempYear(y)}
+                    >
+                        <Text style={[styles.filterChipText, tempYear === y && styles.filterChipTextActive]}>{y}年</Text>
+                    </TouchableOpacity>
+                ))}
+            </View>
 
-                        <Text style={styles.filterLabel}>月份</Text>
-                        <View style={styles.filterGrid}>
-                            {months.map(m => {
-                                const disabled = isMonthDisabled(m);
-                                return (
-                                    <TouchableOpacity 
-                                        key={m} 
-                                        style={[
-                                            styles.filterChip, 
-                                            tempMonth === m && styles.filterChipActive,
-                                            disabled && styles.filterChipDisabled
-                                        ]}
-                                        onPress={() => !disabled && setTempMonth(m === tempMonth ? null : m)}
-                                        activeOpacity={disabled ? 1 : 0.7}
-                                    >
-                                        <Text style={[
-                                            styles.filterChipText, 
-                                            tempMonth === m && styles.filterChipTextActive,
-                                            disabled && styles.filterChipTextDisabled
-                                        ]}>{m}月</Text>
-                                    </TouchableOpacity>
-                                );
-                            })}
-                        </View>
-                    </ScrollView>
+            <Text style={styles.filterLabel}>月份</Text>
+            <View style={styles.filterGrid}>
+                {months.map(m => {
+                    const disabled = isMonthDisabled(m);
+                    return (
+                        <TouchableOpacity 
+                            key={m} 
+                            style={[
+                                styles.filterChip, 
+                                tempMonth === m && styles.filterChipActive,
+                                disabled && styles.filterChipDisabled
+                            ]}
+                            onPress={() => !disabled && setTempMonth(m === tempMonth ? null : m)}
+                            activeOpacity={disabled ? 1 : 0.7}
+                        >
+                            <Text style={[
+                                styles.filterChipText, 
+                                tempMonth === m && styles.filterChipTextActive,
+                                disabled && styles.filterChipTextDisabled
+                            ]}>{m}月</Text>
+                        </TouchableOpacity>
+                    );
+                })}
+            </View>
+        </ScrollView>
 
-                    <View style={styles.modalFooter}>
-                        <TouchableOpacity onPress={resetFilter} style={styles.resetButton}>
-                            <Text style={styles.resetButtonText}>重置</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={applyFilter} style={styles.applyButton}>
-                            <Text style={styles.applyButtonText}>确认</Text>
-                        </TouchableOpacity>
-                    </View>
-                </Animated.View>
-              </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
-      </Modal>
+        <View style={styles.modalFooter}>
+            <TouchableOpacity onPress={resetFilter} style={styles.resetButton}>
+                <Text style={styles.resetButtonText}>重置</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={applyFilter} style={styles.applyButton}>
+                <Text style={styles.applyButtonText}>确认</Text>
+            </TouchableOpacity>
+        </View>
+      </BottomSheet>
+
+      <ConfirmModal
+        visible={isLogoutModalVisible}
+        title="退出登录"
+        message="确定要退出当前账号吗？"
+        onConfirm={confirmLogout}
+        onCancel={() => setIsLogoutModalVisible(false)}
+        confirmText="退出"
+      />
     </SafeAreaView>
   );
 };
@@ -556,31 +590,14 @@ const styles = StyleSheet.create({
     right: 20,
     top: 16,
     padding: 8,
+    zIndex: 10,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: '#FFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingBottom: 40,
-    maxHeight: '80%',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#333',
+  logoutButton: {
+    position: 'absolute',
+    left: 20,
+    top: 16,
+    padding: 8,
+    zIndex: 10,
   },
   modalBody: {
     padding: 20,
@@ -655,5 +672,51 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#FFF',
     fontWeight: '600',
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 80,
+    paddingHorizontal: 40,
+  },
+  emptyIconContainer: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    backgroundColor: '#F0F7F4',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 24,
+  },
+  emptyTitle: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: 12,
+    fontFamily: 'Georgia',
+  },
+  emptySubtitle: {
+    fontSize: 14,
+    color: '#9CA3AF',
+    textAlign: 'center',
+    lineHeight: 22,
+    marginBottom: 32,
+  },
+  emptyButton: {
+    paddingVertical: 12,
+    paddingHorizontal: 32,
+    backgroundColor: '#8FB4A0',
+    borderRadius: 24,
+    shadowColor: '#8FB4A0',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  emptyButtonText: {
+    fontSize: 16,
+    color: '#FFF',
+    fontWeight: '600',
+    letterSpacing: 1,
   },
 });

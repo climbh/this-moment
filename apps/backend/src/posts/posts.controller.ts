@@ -14,6 +14,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PostsService } from './posts.service';
 import { CreatePostDto } from './dto/create-post.dto';
 import { CreateCommentDto } from './dto/create-comment.dto';
+import { UpdateVisibilityDto } from './dto/update-visibility.dto';
 import { JwtAuthGuard } from '../auth/jwt.strategy';
 interface RequestWithUser {
   user: {
@@ -140,6 +141,31 @@ export class PostsController {
   @Get(':id/comments')
   getComments(@Param('id') id: string) {
     return this.postsService.getComments(id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete(':id')
+  deletePost(
+    @Request() req: RequestWithUser,
+    @Param('id') id: string,
+    @Query('hard') hard?: string,
+  ) {
+    const hardDelete = hard === 'true';
+    return this.postsService.deletePost(req.user.userId, id, hardDelete);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/visibility')
+  updateVisibility(
+    @Request() req: RequestWithUser,
+    @Param('id') id: string,
+    @Body() updateVisibilityDto: UpdateVisibilityDto,
+  ) {
+    return this.postsService.updateVisibility(
+      req.user.userId,
+      id,
+      updateVisibilityDto.isPublic,
+    );
   }
 
   @UseGuards(JwtAuthGuard)

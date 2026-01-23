@@ -32,7 +32,8 @@ export const HomeScreen = () => {
     if (todayTheme) {
       navigation.navigate('Create', { 
         themeId: todayTheme.id,
-        themeTitle: todayTheme.title
+        themeTitle: todayTheme.title,
+        fromHome: true
       });
     }
   };

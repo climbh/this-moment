@@ -33,18 +33,16 @@ export class TasksService {
         },
       });
 
-      console.log(
-        '%c [  ]-36',
-        'font-size:13px; background:blue; color:#fff;',
-        existingTheme,
-      );
-
       if (existingTheme) {
         this.logger.log('Theme for today already exists. Skipping generation.');
         return;
       }
 
-      const themeData = await generateDailyTheme();
+      const recentThemes = await this.getRecentThemes();
+
+      const themeData = await generateDailyTheme({
+        themeTitles: recentThemes.map((theme) => theme.title),
+      });
 
       const newTheme = await this.prisma.theme.create({
         data: {
@@ -61,5 +59,15 @@ export class TasksService {
     } catch (error) {
       this.logger.error('Failed to generate daily theme', error);
     }
+  }
+
+  // 获取最近的30条主题
+  async getRecentThemes(limit: number = 30) {
+    return this.prisma.theme.findMany({
+      orderBy: {
+        date: 'desc',
+      },
+      take: limit,
+    });
   }
 }

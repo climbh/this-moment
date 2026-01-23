@@ -1,9 +1,21 @@
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ArrowLeft, Bookmark, Heart, Send, X } from 'lucide-react-native';
-import React, { useRef, useState, useEffect, useCallback } from 'react';
 import {
+  ArrowLeft,
+  Bookmark,
+  Globe,
+  Heart,
+  Lock,
+  MoreHorizontal,
+  Send,
+  X,
+} from 'lucide-react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  DeviceEventEmitter,
   Dimensions,
+  FlatList,
   Image,
   Keyboard,
   KeyboardAvoidingView,
@@ -13,17 +25,16 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View,
-  ActivityIndicator,
-  Alert,
-  DeviceEventEmitter,
-  FlatList,
-  Modal,
+  View
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context'
-import { RootStackParamList } from '../types/navigation';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { BottomSheet } from '../components/BottomSheet';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { useAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
-import { API_URL } from '../config/api';
+import { useAuthenticatedFetch } from '../hooks/useAuthenticatedFetch';
+import { RootStackParamList } from '../types/navigation';
+import { formatTimeAgo } from '../utils/dateUtils';
 
 type PostDetailScreenRouteProp = RouteProp<RootStackParamList, 'PostDetail'>;
 type NavigationProp = NativeStackNavigationProp<
@@ -39,6 +50,12 @@ interface Comment {
     nickname: string;
     avatarUrl?: string;
   };
+  replyToUser?: {
+    id: string;
+    username: string;
+    nickname: string;
+    avatarUrl?: string;
+  } | null;
   content: string;
   createdAt: string;
   replies?: Comment[];
@@ -51,11 +68,15 @@ export const PostDetailScreen = () => {
   const route = useRoute<PostDetailScreenRouteProp>();
   const { postId } = route.params;
   const { userToken, user } = useAuth();
+  const authFetch = useAuthenticatedFetch();
+  const { showAlert } = useAlert();
 
   const [commentText, setCommentText] = useState('');
-  const [replyTo, setReplyTo] = useState<{ id: string; user: string } | null>(
-    null,
-  );
+  const [replyTo, setReplyTo] = useState<{
+    id: string;
+    user: Comment['user'];
+    rootId?: string;
+  } | null>(null);
 
   const [post, setPost] = useState<any>(null);
   const [isLiked, setIsLiked] = useState(false);
@@ -67,20 +88,19 @@ export const PostDetailScreen = () => {
   const [comments, setComments] = useState<Comment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
-  
+
+  const [moreModalVisible, setMoreModalVisible] = useState(false);
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+  const [deletePostModalVisible, setDeletePostModalVisible] = useState(false);
   const [commentToDelete, setCommentToDelete] = useState<string | null>(null);
 
   const inputRef = useRef<TextInput>(null);
 
   const fetchPostDetail = useCallback(async () => {
     try {
-      const headers: any = {};
-      if (userToken) {
-        headers.Authorization = `Bearer ${userToken}`;
-      }
+      const response = await authFetch(`/posts/${postId}`);
+      if (response.status === 401) return;
 
-      const response = await fetch(`${API_URL}/posts/${postId}`, { headers });
       if (response.ok) {
         const data = await response.json();
         setPost(data);
@@ -94,11 +114,13 @@ export const PostDetailScreen = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [postId, userToken]);
+  }, [postId, authFetch]);
 
   const fetchComments = useCallback(async () => {
     try {
-      const response = await fetch(`${API_URL}/posts/${postId}/comments`);
+      const response = await authFetch(`/posts/${postId}/comments`);
+      if (response.status === 401) return;
+
       if (response.ok) {
         const data = await response.json();
         setComments(data);
@@ -106,7 +128,7 @@ export const PostDetailScreen = () => {
     } catch (error) {
       console.error('Fetch comments failed', error);
     }
-  }, [postId]);
+  }, [postId, authFetch]);
 
   useEffect(() => {
     fetchPostDetail();
@@ -117,8 +139,12 @@ export const PostDetailScreen = () => {
   //   // 暂未实现分页
   // };
 
-  const handleReply = (commentId: string, user: string) => {
-    setReplyTo({ id: commentId, user });
+  const handleReply = (
+    commentId: string,
+    user: Comment['user'],
+    rootId?: string,
+  ) => {
+    setReplyTo({ id: commentId, user, rootId });
     inputRef.current?.focus();
   };
 
@@ -130,7 +156,7 @@ export const PostDetailScreen = () => {
   const handleSend = async () => {
     if (!commentText.trim()) return;
     if (!userToken) {
-      Alert.alert('提示', '请先登录');
+      showAlert({ title: '提示', message: '请先登录' });
       return;
     }
 
@@ -141,23 +167,31 @@ export const PostDetailScreen = () => {
         payload.parentId = replyTo.id;
       }
 
-      const response = await fetch(`${API_URL}/posts/${postId}/comments`, {
+      const response = await authFetch(`/posts/${postId}/comments`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${userToken}`,
         },
         body: JSON.stringify(payload),
       });
+
+      if (response.status === 401) return;
 
       if (response.ok) {
         const newComment = await response.json();
 
         if (replyTo) {
           // 如果是回复，将新评论添加到对应的父评论下
+          const targetRootId = replyTo.rootId || replyTo.id;
+
+          // 手动补全 replyToUser，确保前端即时显示
+          if (!newComment.replyToUser) {
+            newComment.replyToUser = replyTo.user;
+          }
+
           setComments(prev =>
             prev.map(c => {
-              if (c.id === replyTo.id) {
+              if (c.id === targetRootId) {
                 return { ...c, replies: [...(c.replies || []), newComment] };
               }
               return c;
@@ -181,7 +215,7 @@ export const PostDetailScreen = () => {
         throw new Error('Failed to send comment');
       }
     } catch {
-      Alert.alert('发送失败', '请稍后重试');
+      showAlert({ title: '发送失败', message: '请稍后重试' });
     } finally {
       setIsSending(false);
     }
@@ -189,7 +223,7 @@ export const PostDetailScreen = () => {
 
   const handleLike = async () => {
     if (!userToken) {
-      Alert.alert('提示', '请先登录');
+      showAlert({ title: '提示', message: '请先登录' });
       return;
     }
     const prevLiked = isLiked;
@@ -208,10 +242,10 @@ export const PostDetailScreen = () => {
     });
 
     try {
-      const response = await fetch(`${API_URL}/posts/${postId}/like`, {
+      const response = await authFetch(`/posts/${postId}/like`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${userToken}` },
       });
+      if (response.status === 401) return;
       if (!response.ok) throw new Error();
     } catch {
       // Rollback
@@ -226,17 +260,17 @@ export const PostDetailScreen = () => {
 
   const handleSave = async () => {
     if (!userToken) {
-      Alert.alert('提示', '请先登录');
+      showAlert({ title: '提示', message: '请先登录' });
       return;
     }
     const prevSaved = isSaved;
     setIsSaved(!prevSaved);
 
     try {
-      const response = await fetch(`${API_URL}/posts/${postId}/save`, {
+      const response = await authFetch(`/posts/${postId}/save`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${userToken}` },
       });
+      if (response.status === 401) return;
       if (!response.ok) throw new Error();
     } catch {
       setIsSaved(prevSaved);
@@ -245,19 +279,19 @@ export const PostDetailScreen = () => {
 
   const performDeleteComment = async (commentId: string) => {
     try {
-      const res = await fetch(`${API_URL}/posts/comments/${commentId}`, {
+      const res = await authFetch(`/posts/comments/${commentId}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${userToken}` },
       });
+      if (res.status === 401) return;
       if (res.ok) {
         fetchComments();
         fetchPostDetail();
       } else {
-        Alert.alert('删除失败', '无法删除评论');
+        showAlert({ title: '删除失败', message: '无法删除评论' });
       }
     } catch (e) {
       console.error(e);
-      Alert.alert('错误', '网络错误');
+      showAlert({ title: '错误', message: '网络错误' });
     }
   };
 
@@ -271,6 +305,63 @@ export const PostDetailScreen = () => {
       performDeleteComment(commentToDelete);
     }
     setDeleteModalVisible(false);
+  };
+
+  const isOwner = user && post?.user?.id === user.id;
+
+  const performDeletePost = async (hard: boolean) => {
+    try {
+      const res = await authFetch(`/posts/${postId}?hard=${hard}`, {
+        method: 'DELETE',
+      });
+      if (res.status === 401) return;
+      if (res.ok) {
+        DeviceEventEmitter.emit('postDeleted', postId);
+        navigation.goBack();
+      } else {
+        showAlert({ title: '删除失败', message: '无法删除文章' });
+      }
+    } catch (e) {
+      console.error(e);
+      showAlert({ title: '错误', message: '网络错误' });
+    }
+  };
+
+  const showDeleteOptions = () => {
+    showAlert({
+      title: '删除文章',
+      message: '请选择删除方式',
+      buttons: [
+        {
+          text: '删除',
+          style: 'default',
+          onPress: () => performDeletePost(false),
+        },
+        {
+          text: '取消',
+          style: 'cancel',
+        },
+      ],
+    });
+  };
+
+  const toggleVisibility = async () => {
+    if (!isOwner) return;
+    try {
+      const res = await authFetch(`/posts/${postId}/visibility`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ isPublic: !post.isPublic }),
+      });
+      if (res.status === 401) return;
+      if (res.ok) {
+        setPost((prev: any) => ({ ...prev, isPublic: !prev.isPublic }));
+      }
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   if (isLoading) {
@@ -321,6 +412,14 @@ export const PostDetailScreen = () => {
                 size={24}
               />
             </TouchableOpacity>
+            {isOwner && (
+              <TouchableOpacity
+                onPress={() => setMoreModalVisible(true)}
+                style={styles.iconButton}
+              >
+                <MoreHorizontal color="#1F2937" size={24} />
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 
@@ -375,10 +474,33 @@ export const PostDetailScreen = () => {
 
             {/* Post Content */}
             <View style={styles.contentContainer}>
-              <Text style={styles.dateInfo}>
-                {new Date(post.createdAt).toLocaleDateString()}
-                {/* <Text style={styles.themeText}> · #{post.theme}</Text> */}
-              </Text>
+              <View style={styles.metaRow}>
+                <Text style={styles.dateInfo}>
+                  {new Date(post.createdAt).toLocaleDateString()}
+                </Text>
+                {isOwner && (
+                  <TouchableOpacity
+                    onPress={toggleVisibility}
+                    style={styles.visibilityButton}
+                  >
+                    {post.isPublic ? (
+                      <>
+                        <Globe size={14} color="#8FB4A0" />
+                        <Text style={[styles.visibilityText, { color: '#8FB4A0' }]}>
+                          公开
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <Lock size={14} color="#9CA3AF" />
+                        <Text style={[styles.visibilityText, { color: '#9CA3AF' }]}>
+                          私密
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                )}
+              </View>
               <Text style={styles.bodyText}>{post.content}</Text>
             </View>
 
@@ -437,12 +559,7 @@ export const PostDetailScreen = () => {
               {comments.map(comment => (
                 <View key={comment.id} style={styles.commentItem}>
                   <TouchableOpacity
-                    onPress={() =>
-                      handleReply(
-                        comment.id,
-                        comment.user.nickname || comment.user.username,
-                      )
-                    }
+                    onPress={() => handleReply(comment.id, comment.user)}
                     onLongPress={() => {
                       if (user && comment.user.id === user.id) {
                         handleDeleteComment(comment.id);
@@ -453,11 +570,11 @@ export const PostDetailScreen = () => {
                       <Text style={styles.commentUser}>
                         {comment.user.nickname || comment.user.username}
                       </Text>
-                      <Text style={styles.commentTime}>
-                        {new Date(comment.createdAt).toLocaleDateString()}
-                      </Text>
                     </View>
                     <Text style={styles.commentContent}>{comment.content}</Text>
+                    <Text style={styles.commentTime}>
+                      {formatTimeAgo(comment.createdAt)}
+                    </Text>
                   </TouchableOpacity>
 
                   {/* Render Replies */}
@@ -466,10 +583,7 @@ export const PostDetailScreen = () => {
                       <View key={reply.id} style={styles.replyItem}>
                         <TouchableOpacity
                           onPress={() =>
-                            handleReply(
-                              comment.id,
-                              reply.user.nickname || reply.user.username,
-                            )
+                            handleReply(reply.id, reply.user, comment.id)
                           }
                           onLongPress={() => {
                             if (user && reply.user.id === user.id) {
@@ -481,12 +595,17 @@ export const PostDetailScreen = () => {
                             <Text style={styles.replyUser}>
                               {reply.user.nickname || reply.user.username}
                             </Text>
-                            <Text style={styles.commentTime}>
-                              {new Date(reply.createdAt).toLocaleDateString()}
-                            </Text>
                           </View>
                           <Text style={styles.commentContent}>
+                            {reply.replyToUser && (
+                              <Text style={{ color: '#6B7280' }}>
+                                回复 {reply.replyToUser.nickname || reply.replyToUser.username}:{' '}
+                              </Text>
+                            )}
                             {reply.content}
+                          </Text>
+                          <Text style={styles.commentTime}>
+                            {formatTimeAgo(reply.createdAt)}
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -516,7 +635,9 @@ export const PostDetailScreen = () => {
           <View style={styles.inputBar}>
             {replyTo && (
               <View style={styles.replyBar}>
-                <Text style={styles.replyToText}>回复 @{replyTo.user}</Text>
+                <Text style={styles.replyToText}>
+                  回复 @{replyTo.user.nickname || replyTo.user.username}
+                </Text>
                 <TouchableOpacity onPress={cancelReply}>
                   <X color="#9CA3AF" size={16} />
                 </TouchableOpacity>
@@ -527,7 +648,11 @@ export const PostDetailScreen = () => {
                 ref={inputRef}
                 style={styles.input}
                 placeholder={
-                  replyTo ? `回复 @${replyTo.user}...` : '善言结善果...'
+                  replyTo
+                    ? `回复 @${
+                        replyTo.user.nickname || replyTo.user.username
+                      }...`
+                    : '善言结善果...'
                 }
                 placeholderTextColor="#9CA3AF"
                 value={commentText}
@@ -548,35 +673,48 @@ export const PostDetailScreen = () => {
         </KeyboardAvoidingView>
       </SafeAreaView>
 
-      <Modal
-        transparent
-        visible={deleteModalVisible}
-        animationType="fade"
-        onRequestClose={() => setDeleteModalVisible(false)}
+      <BottomSheet
+        visible={moreModalVisible}
+        onClose={() => setMoreModalVisible(false)}
+        title="更多操作"
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
-            <Text style={styles.modalTitle}>删除评论</Text>
-            <Text style={styles.modalMessage}>
-              确定要删除这条评论吗？
-            </Text>
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={[styles.modalButton, styles.modalButtonCancel]}
-                onPress={() => setDeleteModalVisible(false)}
-              >
-                <Text style={styles.modalButtonCancelText}>取消</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalButton, styles.modalButtonDelete]}
-                onPress={confirmDelete}
-              >
-                <Text style={styles.modalButtonDeleteText}>删除</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        <TouchableOpacity
+          style={styles.bottomSheetItem}
+          onPress={() => {
+            setMoreModalVisible(false);
+            showDeleteOptions();
+          }}
+        >
+          <Text style={styles.bottomSheetItemText}>删除文章</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.bottomSheetItemCancel}
+          onPress={() => setMoreModalVisible(false)}
+        >
+          <Text style={styles.bottomSheetCancelText}>取消</Text>
+        </TouchableOpacity>
+      </BottomSheet>
+
+      <ConfirmModal
+        visible={deletePostModalVisible}
+        title="删除文章"
+        message="确定要删除这篇文章吗？"
+        onConfirm={() => {
+          setDeletePostModalVisible(false);
+          performDeletePost(false);
+        }}
+        onCancel={() => setDeletePostModalVisible(false)}
+      />
+
+      <ConfirmModal
+        visible={deleteModalVisible}
+        title="删除评论"
+        message="确定要删除这条评论吗？"
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteModalVisible(false)}
+        confirmText="删除"
+        cancelText="取消"
+      />
     </View>
   );
 };
@@ -655,18 +793,29 @@ const styles = StyleSheet.create({
   contentContainer: {
     marginBottom: 32,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: '600',
-    color: '#1F2937',
-    fontFamily: 'Georgia',
-    marginBottom: 12,
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 24,
   },
   dateInfo: {
     fontSize: 14,
     color: '#8FB4A0', // 莫兰迪绿
-    marginBottom: 24,
     letterSpacing: 1,
+    marginRight: 12,
+  },
+  visibilityButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F3F4F6',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  visibilityText: {
+    fontSize: 12,
+    marginLeft: 4,
+    fontWeight: '500',
   },
   themeText: {
     fontSize: 13,
@@ -726,8 +875,9 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   commentTime: {
-    fontSize: 12,
-    color: '#9CA3AF',
+    fontSize: 10,
+    color: '#D1D5DB', // 更浅的灰色
+    marginTop: 4,
   },
   commentContent: {
     fontSize: 14,
@@ -801,58 +951,24 @@ const styles = StyleSheet.create({
     color: '#9CA3AF',
     fontSize: 13,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'center',
+  bottomSheetItem: {
+    paddingVertical: 16,
     alignItems: 'center',
+    // borderBottomWidth: 1,
+    // borderBottomColor: '#F3F4F6',
   },
-  modalContainer: {
-    width: '80%',
-    backgroundColor: '#FFF',
-    borderRadius: 16,
-    padding: 24,
-    alignItems: 'center',
+  bottomSheetItemCancel: {
+    paddingVertical: 16,
+    alignItems: 'center'
   },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 12,
-  },
-  modalMessage: {
-    fontSize: 14,
-    color: '#666',
-    textAlign: 'center',
-    marginBottom: 24,
-    lineHeight: 20,
-  },
-  modalButtons: {
-    flexDirection: 'row',
-    width: '100%',
-    justifyContent: 'space-between',
-  },
-  modalButton: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalButtonCancel: {
-    backgroundColor: '#F3F4F6',
-    marginRight: 8,
-  },
-  modalButtonDelete: {
-    backgroundColor: '#FEE2E2',
-    marginLeft: 8,
-  },
-  modalButtonCancelText: {
-    color: '#374151',
+  bottomSheetItemText: {
+    fontSize: 16,
+    color: '#EF4444',
     fontWeight: '500',
   },
-  modalButtonDeleteText: {
-    color: '#EF4444',
-    fontWeight: '600',
+  bottomSheetCancelText: {
+    fontSize: 16,
+    color: '#666',
+    fontWeight: '500',
   },
 });

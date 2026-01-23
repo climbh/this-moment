@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-call */
 import {
   IsString,
   IsEnum,
@@ -48,4 +47,7 @@ export class CreatePostDto {
   @Type(() => PostImageDto)
   @IsOptional()
   images?: PostImageDto[];
+
+  @IsOptional()
+  isPublic?: boolean;
 }

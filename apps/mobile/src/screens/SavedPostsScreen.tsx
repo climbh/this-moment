@@ -1,8 +1,8 @@
 import { useFocusEffect, useIsFocused, useNavigation, useScrollToTop } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ArrowLeft, Heart, Quote, Search } from 'lucide-react-native';
-import React, { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Dimensions, FlatList, Image, SafeAreaView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, DeviceEventEmitter, Dimensions, FlatList, Image, SafeAreaView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { API_URL } from '../config/api';
 import { useAuth } from '../context/AuthContext';
 import { RootStackParamList } from '../types/navigation';
@@ -17,6 +17,13 @@ type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'SavedPosts'
 export const SavedPostsScreen = () => {
   const navigation = useNavigation<NavigationProp>();
   const { userToken } = useAuth();
+  
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener('postDeleted', (postId: string) => {
+      setPosts(prev => prev.filter(p => p.id !== postId));
+    });
+    return () => subscription.remove();
+  }, []);
   
   const [posts, setPosts] = useState<any[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);

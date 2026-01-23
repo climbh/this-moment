@@ -24,14 +24,17 @@ export interface DailyTheme {
  * @param date 日期，默认当前日期
  * @returns 每日主题  
  */
-export const generateDailyTheme = async (): Promise<DailyTheme> => {
+export const generateDailyTheme = async ({ themeTitles }: {
+  themeTitles: string[]
+}): Promise<DailyTheme> => {
   const date = dayjs().format('YYYY-MM-DD')
 
   const holiday = await getHoliday()
 
   const prompt = await themePrompt.format({
     date,
-    holiday
+    holiday,
+    themeTitle: themeTitles.join(',')
   })
 
   const result = await model.invoke(prompt);
@@ -40,7 +43,7 @@ export const generateDailyTheme = async (): Promise<DailyTheme> => {
 
 
 // 校验内容是否符合要求
-export const validateThemeContent = async (theme: DailyTheme, content: string): Promise<{isValid: boolean, message: string}> => {
+export const validateThemeContent = async (theme: DailyTheme, content: string): Promise<{ authenticity_score: number, message: string }> => {
   const prompt = await validateThemeConetntPrompt.format({
     ...theme,
     content

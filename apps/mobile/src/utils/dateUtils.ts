@@ -29,3 +29,38 @@ export const getEnglishDate = (date: Date): string => {
   
   return `${day}${suffix} ${monthStr}`;
 };
+
+export const formatTimeAgo = (dateInput: string | Date): string => {
+  const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  const now = new Date();
+  const diff = now.getTime() - date.getTime();
+  
+  // Convert to seconds
+  const seconds = Math.floor(diff / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  
+  if (minutes <= 1) {
+    return '刚刚';
+  }
+  
+  if (minutes < 60) {
+    return `${minutes}分钟前`;
+  }
+  
+  if (hours < 24) {
+    return `${hours}小时前`;
+  }
+  
+  if (hours >= 24 && hours < 48) {
+    return '昨天';
+  }
+  
+  if (days <= 7) {
+    return `${days}天前`;
+  }
+  
+  // Over a week: show specific date YYYY/MM/DD
+  return date.toLocaleDateString(); // Or any specific format you prefer, e.g. `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`
+};

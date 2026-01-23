@@ -8,9 +8,11 @@ interface DailyTheme {
  * @param date 日期，默认当前日期
  * @returns 每日主题
  */
-declare const generateDailyTheme: () => Promise<DailyTheme>;
+declare const generateDailyTheme: ({ themeTitles }: {
+    themeTitles: string[];
+}) => Promise<DailyTheme>;
 declare const validateThemeContent: (theme: DailyTheme, content: string) => Promise<{
-    isValid: boolean;
+    authenticity_score: number;
     message: string;
 }>;
 

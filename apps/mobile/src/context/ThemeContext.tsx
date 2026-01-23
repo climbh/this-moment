@@ -7,7 +7,7 @@ import React, {
   useCallback,
 } from 'react';
 import { useAuth } from './AuthContext';
-import { API_URL } from '../config/api';
+import { useAuthenticatedFetch } from '../hooks/useAuthenticatedFetch';
 
 interface Theme {
   id: string;
@@ -34,17 +34,15 @@ export const ThemeProvider = ({ children }: { children: ReactNode }) => {
   const [loading, setLoading] = useState(false);
   const [hasUpdate, setHasUpdate] = useState(false);
   const { userToken: token } = useAuth();
+  const authFetch = useAuthenticatedFetch();
 
   const fetchThemeData = useCallback(async () => {
     if (!token) return null;
     try {
-      const response = await fetch(`${API_URL}/theme/today`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const response = await authFetch('/theme/today');
 
       if (!response.ok) {
+        if (response.status === 401) return null;
         throw new Error(`HTTP error! status: ${response.status}`);
       }
 
@@ -55,7 +53,8 @@ export const ThemeProvider = ({ children }: { children: ReactNode }) => {
       console.error('Failed to fetch theme:', error);
       return null;
     }
-  }, [token]);
+     
+  }, [token, authFetch]);
 
   const refreshTodayTheme = useCallback(async () => {
     setLoading(true);

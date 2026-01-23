@@ -18,20 +18,23 @@ import {
   View,
   DeviceEventEmitter,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RootStackParamList } from '../types/navigation';
 import { useAuth } from '../context/AuthContext';
-import { API_URL } from '../config/api';
+import { useAuthenticatedFetch } from '../hooks/useAuthenticatedFetch';
 import { ErrorModal } from '../components/ErrorModal';
 
 type CreateScreenRouteProp = RouteProp<RootStackParamList, 'Create'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'Create'>;
 
 export const CreateScreen = () => {
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<CreateScreenRouteProp>();
-  const { themeId, themeTitle } = route.params;
+  const params = route.params || {};
+  const { themeId, themeTitle } = params;
   const { userToken } = useAuth();
+  const authFetch = useAuthenticatedFetch();
   const [images, setImages] = useState<string[]>([]);
   const [description, setDescription] = useState('');
   const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -84,20 +87,22 @@ export const CreateScreen = () => {
     try {
       const type = images.length > 0 ? 'photo' : 'text';
 
-      const response = await fetch(`${API_URL}/posts/create`, {
+      const response = await authFetch('/posts/create', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${userToken}`,
         },
         body: JSON.stringify({
           themeId,
           content: description,
           type,
+          isPublic,
           images: images.map(url => ({ url })),
           location: '未知位置',
         }),
       });
+
+      if (response.status === 401) return;
 
       const newPostData = await response.json();
       if (!response.ok) {
@@ -105,14 +110,23 @@ export const CreateScreen = () => {
       }
       DeviceEventEmitter.emit('postCreated', newPostData);
 
-      // 发布成功后，返回上一页
-      if (navigation.canGoBack()) {
-        navigation.goBack();
-      } else {
+      // 发布成功后，跳转逻辑
+      if (params.fromHome) {
+        // 如果是从 Home 页面进入的，发布成功后跳转到 Main Tab (Feed)，展示该主题的内容
         navigation.replace('Main', {
           screen: 'Feed',
           params: { themeId, themeTitle },
         });
+      } else {
+        // 否则返回上一页
+        if (navigation.canGoBack()) {
+          navigation.goBack();
+        } else {
+          navigation.replace('Main', {
+            screen: 'Feed',
+            params: { themeId, themeTitle },
+          });
+        }
       }
     } catch (error: any) {
       setErrorMessage(error.message);
@@ -264,7 +278,7 @@ export const CreateScreen = () => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={handleClose} style={styles.closeButton}>
@@ -401,7 +415,7 @@ export const CreateScreen = () => {
         onClose={() => setErrorModalVisible(false)}
         title="发布失败"
       />
-    </SafeAreaView>
+    </View>
   );
 };
 
